@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from app.services.base import BaseModuleService
+from app.services.reclaim import SOURCE_MANUAL_WITHDRAW, reclaim_delivery
 
 
 class LeaseService(BaseModuleService):
@@ -19,14 +20,15 @@ class LeaseService(BaseModuleService):
                 break
 
     def after_action(self, entry, action):
-        from app.store import store
+        # 人工撤回与执行器失联共用同一条办理边界和死信投递入口；
+        # 若失联路径已经交付，这里只取回既有交付结果，不再二次派发。
         if action == "回收确认" or entry.get("status") == "已撤回":
-            dr = store.rows("deadletter")
-            did = max((int(r.get("id", 0)) for r in dr), default=0) + 1
-            dr.append({"id": did, "死信编号": f"DL-{entry['id']}",
-                "原始队列": entry.get("任务类型", ""), "失败原因": "租约超时未确认",
-                "重投次数": 0, "负责人": entry.get("负责人", ""), "附注": "",
-                "status": "草稿", "pending": True, "abnormal": True})
+            reclaim_delivery.reclaim_lease(
+                entry,
+                source=SOURCE_MANUAL_WITHDRAW,
+                basis=f"租约{entry.get('租约编号', entry['id'])}人工撤回收回",
+            )
+
     MODULE = "lease"
     ENTITY = "租约"
     OPERATION_TERM = "租约确认"
